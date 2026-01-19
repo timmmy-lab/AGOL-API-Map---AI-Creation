@@ -75,7 +75,7 @@
         .sidebar {
             top: 85px;
             left: 20px;
-            width: 280px;
+            width: 300px;
             max-height: calc(100vh - 120px);
             background: var(--glass-bg);
             backdrop-filter: blur(12px);
@@ -100,7 +100,7 @@
             z-index: 1001;
             border-radius: 16px;
             box-shadow: -10px 0 30px rgba(0,0,0,0.1);
-            display: none; /* Hidden by default */
+            display: none;
             flex-direction: column;
             overflow: hidden;
             border: 1px solid #e2e8f0;
@@ -128,7 +128,6 @@
             overflow-y: auto;
         }
 
-        /* Object Preview Image (SVG based) */
         .object-preview {
             width: 100%;
             height: 200px;
@@ -148,7 +147,7 @@
             filter: drop-shadow(0 4px 6px rgba(0,0,0,0.1));
         }
 
-        .tool-section { display: flex; flex-direction: column; }
+        .tool-section { position: relative; display: flex; flex-direction: column; }
         .tool-title {
             font-size: 0.7rem;
             text-transform: uppercase;
@@ -161,14 +160,67 @@
             gap: 6px;
         }
 
+        .input-group {
+            display: flex;
+            gap: 6px;
+            margin-bottom: 8px;
+        }
+
         .search-box {
-            width: 100%;
+            flex-grow: 1;
             padding: 10px 14px;
             border: 1px solid #e2e8f0;
             border-radius: 8px;
             font-family: inherit;
             font-size: 0.85rem;
             outline: none;
+        }
+
+        .search-btn {
+            background: var(--primary);
+            color: white;
+            border: none;
+            border-radius: 8px;
+            padding: 0 12px;
+            cursor: pointer;
+            transition: opacity 0.2s;
+        }
+        .search-btn:hover { opacity: 0.9; }
+
+        /* Suggestions List */
+        #suggestions-list {
+            position: absolute;
+            top: 100%;
+            left: 0;
+            right: 0;
+            background: white;
+            border: 1px solid #e2e8f0;
+            border-radius: 8px;
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1);
+            margin-top: 4px;
+            z-index: 1010;
+            display: none;
+            max-height: 240px;
+            overflow-y: auto;
+        }
+
+        .suggestion-item {
+            padding: 10px 14px;
+            font-size: 0.8rem;
+            cursor: pointer;
+            border-bottom: 1px solid #f1f5f9;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            color: #475569;
+        }
+        .suggestion-item:last-child { border-bottom: none; }
+        .suggestion-item:hover { background: #f8fafc; color: var(--primary); }
+
+        .search-hint {
+            font-size: 0.7rem;
+            color: #94a3b8;
+            margin-top: 4px;
         }
 
         .legend-item {
@@ -181,11 +233,21 @@
             transition: all 0.2s;
         }
         .legend-item:hover { color: var(--primary); padding-left: 4px; }
+        .legend-item.static { cursor: default; pointer-events: none; }
+        .legend-item.static:hover { padding-left: 0; color: #334155; }
         
         .color-pill {
             width: 12px;
             height: 12px;
             border-radius: 3px;
+            margin-right: 10px;
+            flex-shrink: 0;
+        }
+
+        .boundary-pill {
+            width: 12px;
+            height: 12px;
+            border: 2px solid #475569;
             margin-right: 10px;
             flex-shrink: 0;
         }
@@ -210,16 +272,14 @@
         }
         @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
 
-        /* Custom Leaflet overrides */
         .leaflet-top.leaflet-right { top: 20px; right: 20px; }
-        .leaflet-control-layers { display: none; } /* Hide default layers to keep it clean */
     </style>
 </head>
 <body>
 
 <div id="loader">
     <div class="spinner"></div>
-    <p>Loading Infrastructure Map...</p>
+    <p>Loading Latest Moorabool Data...</p>
 </div>
 
 <div id="map-container">
@@ -232,8 +292,13 @@
 
     <aside class="overlay interactive sidebar">
         <div class="tool-section">
-            <div class="tool-title"><i data-lucide="search" size="14"></i> Filter Location</div>
-            <input type="text" id="search" class="search-box" placeholder="Search locations...">
+            <div class="tool-title"><i data-lucide="home" size="14"></i> Find My Collection</div>
+            <div class="input-group">
+                <input type="text" id="address-search" class="search-box" placeholder="Enter your address..." autocomplete="off">
+                <button class="search-btn" onclick="searchAddress()"><i data-lucide="search" size="16"></i></button>
+            </div>
+            <div id="suggestions-list"></div>
+            <p class="search-hint">Example: 156 Main St, Bacchus Marsh</p>
         </div>
 
         <div class="tool-section">
@@ -242,7 +307,6 @@
         </div>
     </aside>
 
-    <!-- Info Pinned Right Panel -->
     <div id="info-panel" class="interactive">
         <div class="panel-header">
             <h3 id="panel-title">Zone Details</h3>
@@ -259,7 +323,9 @@
 </div>
 
 <script>
+    // These endpoints point directly to the ArcGIS REST API for live data retrieval
     const API_URL = 'https://services8.arcgis.com/LhxDRRTcDHsigpYl/ArcGIS/rest/services/WasteZonesNew/FeatureServer/0/query?where=1%3D1&outFields=*&f=pgeojson';
+    const BOUNDARY_URL = 'https://services-ap1.arcgis.com/P744lA0wf4LlBZ84/arcgis/rest/services/Vicmap_Admin/FeatureServer/9/query?where=lga_code+%3D+350&outFields=*&returnGeometry=true&f=pgeojson';
     
     const thematicColors = {
         'Monday':    { urban: '#2563eb', rural: '#1d4ed8' },
@@ -285,9 +351,17 @@
     const dayOrder = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Rural', 'Urban'];
     let locationLegendData = {};
     let geoJsonLayer;
+    let boundaryLayer;
+    let searchMarker = null;
+    let debounceTimer;
 
-    const map = L.map('map', { zoomControl: false, attributionControl: false }).setView([0, 0], 2);
+    const map = L.map('map', { zoomControl: false, attributionControl: false }).setView([-37.67, 144.43], 10);
     L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png').addTo(map);
+
+    // Create a custom pane for the boundary to ensure it's always the top visual layer
+    map.createPane('boundaryPane');
+    map.getPane('boundaryPane').style.zIndex = 650;
+    map.getPane('boundaryPane').style.pointerEvents = 'none';
 
     function getStyle(feature) {
         const props = feature.properties;
@@ -310,11 +384,8 @@
         return { fillColor, weight: 1.5, opacity: 1, color: 'white', fillOpacity: 0.6 };
     }
 
-    // Helper to generate a simplified SVG of the polygon shape
     function generateShapeSVG(feature, color) {
-        if (!feature.geometry || feature.geometry.type !== 'Polygon' && feature.geometry.type !== 'MultiPolygon') {
-            return `<i data-lucide="map" size="48"></i>`;
-        }
+        if (!feature.geometry || !['Polygon', 'MultiPolygon'].includes(feature.geometry.type)) return `<i data-lucide="map" size="48"></i>`;
 
         const coords = feature.geometry.type === 'MultiPolygon' 
             ? feature.geometry.coordinates[0][0] 
@@ -326,18 +397,129 @@
             maxX = Math.max(maxX, p[0]); maxY = Math.max(maxY, p[1]);
         });
 
-        const width = maxX - minX;
-        const height = maxY - minY;
+        const width = maxX - minX, height = maxY - minY;
         const padding = Math.max(width, height) * 0.1;
-        
         const points = coords.map(p => `${p[0]},${-p[1]}`).join(' ');
         const viewBox = `${minX - padding} ${-maxY - padding} ${width + padding * 2} ${height + padding * 2}`;
 
-        return `
-            <svg viewBox="${viewBox}" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg">
-                <polygon points="${points}" fill="${color}" fill-opacity="0.7" stroke="${color}" stroke-width="${(width+height)/100}" />
-            </svg>
-        `;
+        return `<svg viewBox="${viewBox}" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg"><polygon points="${points}" fill="${color}" fill-opacity="0.7" stroke="${color}" stroke-width="${(width+height)/100}" /></svg>`;
+    }
+
+    function isPointInPolygon(latlng, feature) {
+        const pt = [latlng.lng, latlng.lat];
+        const poly = feature.geometry.coordinates;
+        
+        if (feature.geometry.type === "Polygon") {
+            return inside(pt, poly[0]);
+        } else if (feature.geometry.type === "MultiPolygon") {
+            return poly.some(rings => inside(pt, rings[0]));
+        }
+        return false;
+
+        function inside(point, ring) {
+            let x = point[0], y = point[1];
+            let inside = false;
+            for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+                let xi = ring[i][0], yi = ring[i][1];
+                let xj = ring[j][0], yj = ring[j][1];
+                let intersect = ((yi > y) != (yj > y)) && (x < (xj - xi) * (y - yi) / (yj - yi) + xi);
+                if (intersect) inside = !inside;
+            }
+            return inside;
+        }
+    }
+
+    async function getSuggestions(query) {
+        if (query.length < 3) {
+            hideSuggestions();
+            return;
+        }
+
+        try {
+            const url = `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(query + ", Moorabool Shire, Victoria, Australia")}&limit=6`;
+            const response = await fetch(url);
+            const results = await response.json();
+            
+            if (results.length > 0) {
+                showSuggestions(results);
+            } else {
+                hideSuggestions();
+            }
+        } catch (err) {
+            console.error("Suggestions fetch error:", err);
+        }
+    }
+
+    function showSuggestions(results) {
+        const list = document.getElementById('suggestions-list');
+        list.innerHTML = '';
+        list.style.display = 'block';
+
+        results.forEach(res => {
+            const item = document.createElement('div');
+            item.className = 'suggestion-item';
+            const displayName = res.display_name.split(', Victoria')[0];
+            item.innerText = displayName;
+            item.onclick = () => {
+                document.getElementById('address-search').value = displayName;
+                hideSuggestions();
+                handleSelection(parseFloat(res.lat), parseFloat(res.lon));
+            };
+            list.appendChild(item);
+        });
+    }
+
+    function hideSuggestions() {
+        document.getElementById('suggestions-list').style.display = 'none';
+    }
+
+    function handleSelection(lat, lon) {
+        const latlng = { lat, lng: lon };
+
+        if (searchMarker) map.removeLayer(searchMarker);
+        searchMarker = L.marker(latlng).addTo(map);
+        
+        let foundZone = false;
+        geoJsonLayer.eachLayer(layer => {
+            if (isPointInPolygon(latlng, layer.feature)) {
+                showDetails(layer.feature, layer);
+                foundZone = true;
+            }
+        });
+
+        if (!foundZone) {
+            map.setView(latlng, 15);
+            searchMarker.bindPopup("Location outside defined zones").openPopup();
+        }
+    }
+
+    async function searchAddress() {
+        const query = document.getElementById('address-search').value;
+        if (!query) return;
+        hideSuggestions();
+        
+        const loader = document.getElementById('loader');
+        loader.style.display = 'flex';
+        loader.querySelector('p').innerText = "Locating...";
+
+        try {
+            const searchUrl = `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(query + ", Moorabool Shire, Victoria, Australia")}&limit=1`;
+            const response = await fetch(searchUrl);
+            const results = await response.json();
+
+            if (results.length > 0) {
+                handleSelection(parseFloat(results[0].lat), parseFloat(results[0].lon));
+            } else {
+                const fallbackUrl = `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent("Moorabool Shire, Victoria, Australia")}&limit=1`;
+                const fbRes = await fetch(fallbackUrl);
+                const fbData = await fbRes.json();
+                if (fbData.length > 0) handleSelection(parseFloat(fbData[0].lat), parseFloat(fbData[0].lon));
+            }
+        } catch (err) {
+            console.error(err);
+        } finally {
+            loader.style.display = 'none';
+        }
     }
 
     function showDetails(feature, layer) {
@@ -349,12 +531,9 @@
 
         panel.style.display = 'flex';
         title.innerText = props.Location || "Zone Details";
-
-        // Object Picture (SVG)
         const color = getStyle(feature).fillColor;
         imgContainer.innerHTML = generateShapeSVG(feature, color);
 
-        // Data Table with remapped names
         let rows = "";
         const exclude = ['OBJECTID', 'GlobalID', 'Shape__Area', 'Shape__Length'];
         Object.entries(props).forEach(([k, v]) => {
@@ -364,23 +543,29 @@
             }
         });
         table.innerHTML = rows;
-
-        // Map Interaction: Center and Zoom
         map.fitBounds(layer.getBounds(), { padding: [50, 50], duration: 0.5 });
-        
-        // Highlight layer
         geoJsonLayer.eachLayer(l => geoJsonLayer.resetStyle(l));
         layer.setStyle({ fillOpacity: 0.9, weight: 3, color: '#2563eb' });
+        
+        // Keep the boundary layer visibly on top
+        if (boundaryLayer) boundaryLayer.bringToFront();
     }
 
     window.closePanel = function() {
         document.getElementById('info-panel').style.display = 'none';
         geoJsonLayer.eachLayer(l => geoJsonLayer.resetStyle(l));
+        if (searchMarker) map.removeLayer(searchMarker);
     }
 
     function buildLegend() {
         const legend = document.getElementById('legend');
         legend.innerHTML = '';
+
+        const boundaryItem = document.createElement('div');
+        boundaryItem.className = 'legend-item static';
+        boundaryItem.innerHTML = `<div class="boundary-pill"></div><span>Moorabool Shire Boundary</span>`;
+        legend.appendChild(boundaryItem);
+
         const sorted = Object.keys(locationLegendData).sort((a, b) => {
             const idxA = dayOrder.indexOf(locationLegendData[a].day);
             const idxB = dayOrder.indexOf(locationLegendData[b].day);
@@ -400,9 +585,17 @@
         });
     }
 
-    fetch(API_URL)
-        .then(res => res.json())
-        .then(data => {
+    /**
+     * Data Retrieval Layer:
+     * Fetches current data from ArcGIS Feature Services.
+     * Uses cache: 'no-store' to ensure we never serve stale cached geometries.
+     */
+    async function init() {
+        try {
+            // 1. Fetch Waste Zone Data (Bottom Layer)
+            const res = await fetch(API_URL, { cache: 'no-store' });
+            const data = await res.json();
+            
             geoJsonLayer = L.geoJSON(data, {
                 style: getStyle,
                 onEachFeature: (feature, layer) => {
@@ -410,18 +603,61 @@
                 }
             }).addTo(map);
 
+            // 2. Fetch Administrative Boundary Data (Top Layer)
+            const boundaryRes = await fetch(BOUNDARY_URL, { cache: 'no-store' });
+            const boundaryData = await boundaryRes.json();
+            boundaryLayer = L.geoJSON(boundaryData, {
+                pane: 'boundaryPane',
+                style: {
+                    color: '#475569',
+                    weight: 3,
+                    fillColor: 'transparent',
+                    fillOpacity: 0,
+                    interactive: false
+                }
+            }).addTo(map);
+
             buildLegend();
             if (data.features.length > 0) map.fitBounds(geoJsonLayer.getBounds(), { padding: [40, 40] });
-            document.getElementById('loader').style.display = 'none';
+            
+            // UI Transition
+            document.getElementById('loader').style.opacity = '0';
+            setTimeout(() => { document.getElementById('loader').style.display = 'none'; }, 500);
             lucide.createIcons();
-        });
 
-    document.getElementById('search').addEventListener('input', (e) => {
-        const val = e.target.value.toLowerCase();
-        geoJsonLayer.eachLayer(l => {
-            const match = (l.feature.properties.Location || "").toLowerCase().includes(val);
-            l.setStyle({ fillOpacity: match ? 0.6 : 0.05, opacity: match ? 1 : 0.1 });
-        });
+        } catch (err) {
+            console.error("Critical: Live data retrieval failed.", err);
+            document.getElementById('loader').innerHTML = `
+                <div style="text-align:center; padding: 20px;">
+                    <i data-lucide="alert-triangle" size="48" style="color: #ef4444; margin-bottom: 10px;"></i>
+                    <p style="font-weight: 600;">Unable to reach data services.</p>
+                    <button onclick="location.reload()" style="margin-top:15px; padding: 8px 16px; border-radius: 6px; cursor: pointer;">Retry Connection</button>
+                </div>`;
+            lucide.createIcons();
+        }
+    }
+
+    init();
+
+    const searchInput = document.getElementById('address-search');
+    searchInput.addEventListener('input', (e) => {
+        clearTimeout(debounceTimer);
+        debounceTimer = setTimeout(() => {
+            getSuggestions(e.target.value);
+        }, 300);
+    });
+
+    searchInput.addEventListener('keypress', (e) => {
+        if (e.key === 'Enter') {
+            clearTimeout(debounceTimer);
+            searchAddress();
+        }
+    });
+
+    document.addEventListener('click', (e) => {
+        if (!e.target.closest('.tool-section')) {
+            hideSuggestions();
+        }
     });
 </script>
 </body>
