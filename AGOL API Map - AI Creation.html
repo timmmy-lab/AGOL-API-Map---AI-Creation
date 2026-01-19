@@ -1,0 +1,428 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Waste Management Zone Portal</title>
+    
+    <!-- Leaflet & Styling Resources -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;600;700&display=swap" rel="stylesheet">
+    
+    <style>
+        :root {
+            --glass-bg: rgba(255, 255, 255, 0.9);
+            --glass-border: rgba(255, 255, 255, 0.4);
+            --primary: #2563eb;
+            --dark: #0f172a;
+            --accent: #f1f5f9;
+        }
+
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        
+        body {
+            font-family: 'Plus Jakarta Sans', sans-serif;
+            background: #f1f5f9;
+            height: 100vh;
+            overflow: hidden;
+            display: flex;
+        }
+
+        #map-container {
+            position: relative;
+            flex-grow: 1;
+            height: 100%;
+        }
+
+        #map {
+            width: 100%;
+            height: 100%;
+            background: #cbd5e1;
+        }
+
+        /* UI Overlays */
+        .overlay {
+            position: absolute;
+            z-index: 1000;
+            pointer-events: none;
+        }
+        
+        .interactive { pointer-events: auto; }
+
+        .app-header {
+            top: 20px;
+            left: 20px;
+            background: var(--glass-bg);
+            backdrop-filter: blur(12px);
+            padding: 12px 20px;
+            border-radius: 12px;
+            border: 1px solid var(--glass-border);
+            box-shadow: 0 4px 20px rgba(0,0,0,0.08);
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .app-header h1 {
+            font-size: 1.1rem;
+            font-weight: 700;
+            color: var(--dark);
+        }
+
+        /* Left Sidebar */
+        .sidebar {
+            top: 85px;
+            left: 20px;
+            width: 280px;
+            max-height: calc(100vh - 120px);
+            background: var(--glass-bg);
+            backdrop-filter: blur(12px);
+            border-radius: 16px;
+            border: 1px solid var(--glass-border);
+            box-shadow: 0 8px 32px rgba(0,0,0,0.1);
+            padding: 20px;
+            overflow-y: auto;
+            display: flex;
+            flex-direction: column;
+            gap: 20px;
+        }
+
+        /* Right Info Panel */
+        #info-panel {
+            position: absolute;
+            top: 20px;
+            right: 20px;
+            width: 340px;
+            max-height: calc(100vh - 40px);
+            background: white;
+            z-index: 1001;
+            border-radius: 16px;
+            box-shadow: -10px 0 30px rgba(0,0,0,0.1);
+            display: none; /* Hidden by default */
+            flex-direction: column;
+            overflow: hidden;
+            border: 1px solid #e2e8f0;
+            pointer-events: auto;
+        }
+
+        .panel-header {
+            background: var(--dark);
+            color: white;
+            padding: 20px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .panel-close {
+            cursor: pointer;
+            opacity: 0.7;
+            transition: opacity 0.2s;
+        }
+        .panel-close:hover { opacity: 1; }
+
+        .panel-content {
+            padding: 20px;
+            overflow-y: auto;
+        }
+
+        /* Object Preview Image (SVG based) */
+        .object-preview {
+            width: 100%;
+            height: 200px;
+            background: #f8fafc;
+            border-radius: 12px;
+            margin-bottom: 20px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            border: 1px solid #e2e8f0;
+            overflow: hidden;
+        }
+
+        .object-preview svg {
+            max-width: 90%;
+            max-height: 90%;
+            filter: drop-shadow(0 4px 6px rgba(0,0,0,0.1));
+        }
+
+        .tool-section { display: flex; flex-direction: column; }
+        .tool-title {
+            font-size: 0.7rem;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            color: #64748b;
+            font-weight: 700;
+            margin-bottom: 10px;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+
+        .search-box {
+            width: 100%;
+            padding: 10px 14px;
+            border: 1px solid #e2e8f0;
+            border-radius: 8px;
+            font-family: inherit;
+            font-size: 0.85rem;
+            outline: none;
+        }
+
+        .legend-item {
+            display: flex;
+            align-items: center;
+            padding: 8px 0;
+            font-size: 0.8rem;
+            color: #334155;
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+        .legend-item:hover { color: var(--primary); padding-left: 4px; }
+        
+        .color-pill {
+            width: 12px;
+            height: 12px;
+            border-radius: 3px;
+            margin-right: 10px;
+            flex-shrink: 0;
+        }
+
+        .data-table { width: 100%; border-collapse: collapse; }
+        .data-table tr { border-bottom: 1px solid #f1f5f9; }
+        .data-table td { padding: 10px 0; font-size: 0.85rem; }
+        .dt-label { font-weight: 600; color: #64748b; width: 45%; }
+        .dt-value { color: #1e293b; text-align: right; word-break: break-all; }
+
+        #loader {
+            position: fixed; inset: 0;
+            background: white;
+            z-index: 9999;
+            display: flex; flex-direction: column;
+            justify-content: center; align-items: center; gap: 15px;
+        }
+        .spinner {
+            width: 40px; height: 40px;
+            border: 4px solid #f1f5f9; border-top: 4px solid var(--primary);
+            border-radius: 50%; animation: spin 1s linear infinite;
+        }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+
+        /* Custom Leaflet overrides */
+        .leaflet-top.leaflet-right { top: 20px; right: 20px; }
+        .leaflet-control-layers { display: none; } /* Hide default layers to keep it clean */
+    </style>
+</head>
+<body>
+
+<div id="loader">
+    <div class="spinner"></div>
+    <p>Loading Infrastructure Map...</p>
+</div>
+
+<div id="map-container">
+    <div id="map"></div>
+
+    <header class="overlay app-header">
+        <i data-lucide="map-pin" style="color: #2563eb"></i>
+        <h1>Waste Zones Explorer</h1>
+    </header>
+
+    <aside class="overlay interactive sidebar">
+        <div class="tool-section">
+            <div class="tool-title"><i data-lucide="search" size="14"></i> Filter Location</div>
+            <input type="text" id="search" class="search-box" placeholder="Search locations...">
+        </div>
+
+        <div class="tool-section">
+            <div class="tool-title"><i data-lucide="layers" size="14"></i> Location Legend</div>
+            <div id="legend"></div>
+        </div>
+    </aside>
+
+    <!-- Info Pinned Right Panel -->
+    <div id="info-panel" class="interactive">
+        <div class="panel-header">
+            <h3 id="panel-title">Zone Details</h3>
+            <div class="panel-close" onclick="closePanel()"><i data-lucide="x" size="20"></i></div>
+        </div>
+        <div class="panel-content">
+            <div class="object-preview" id="panel-image">
+                <i data-lucide="image" size="48" style="color: #cbd5e1"></i>
+            </div>
+            <div class="tool-title">Waste Zone Area</div>
+            <table class="data-table" id="panel-data"></table>
+        </div>
+    </div>
+</div>
+
+<script>
+    const API_URL = 'https://services8.arcgis.com/LhxDRRTcDHsigpYl/ArcGIS/rest/services/WasteZonesNew/FeatureServer/0/query?where=1%3D1&outFields=*&f=pgeojson';
+    
+    const thematicColors = {
+        'Monday':    { urban: '#2563eb', rural: '#1d4ed8' },
+        'Tuesday':   { urban: '#10b981', rural: '#047857' },
+        'Wednesday': { urban: '#f59e0b', rural: '#b45309' },
+        'Thursday':  { urban: '#ef4444', rural: '#b91c1c' },
+        'Friday':    { urban: '#8b5cf6', rural: '#6d28d9' },
+        'Rural':     { default: '#64748b' },                 
+        'Urban':     { default: '#334155' }                  
+    };
+
+    const attributeMap = {
+        'Location': 'Zone Name',
+        'Waste_Collection_Day': 'Collection Day',
+        'Service_Type': 'Service Type',
+        'Waste_Type': 'Bin Types',
+        'Frequency': 'Pickup Frequency',
+        'Collection_Instructions': 'Instructions',
+        'Contact_Number': 'Support Line',
+        'Zone_Status': 'Status'
+    };
+
+    const dayOrder = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Rural', 'Urban'];
+    let locationLegendData = {};
+    let geoJsonLayer;
+
+    const map = L.map('map', { zoomControl: false, attributionControl: false }).setView([0, 0], 2);
+    L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png').addTo(map);
+
+    function getStyle(feature) {
+        const props = feature.properties;
+        const location = props.Location || "Other";
+        let fillColor = '#cbd5e1'; 
+        
+        const day = dayOrder.find(d => location.includes(d));
+        const isRural = location.toLowerCase().includes('rural');
+        const isUrban = location.toLowerCase().includes('urban');
+
+        if (day && thematicColors[day]) {
+            fillColor = isRural ? thematicColors[day].rural : thematicColors[day].urban;
+        } else if (isRural) fillColor = thematicColors['Rural'].default;
+        else if (isUrban) fillColor = thematicColors['Urban'].default;
+
+        if (!locationLegendData[location]) {
+            locationLegendData[location] = { color: fillColor, day: day || (isRural ? 'Rural' : isUrban ? 'Urban' : 'Other') };
+        }
+
+        return { fillColor, weight: 1.5, opacity: 1, color: 'white', fillOpacity: 0.6 };
+    }
+
+    // Helper to generate a simplified SVG of the polygon shape
+    function generateShapeSVG(feature, color) {
+        if (!feature.geometry || feature.geometry.type !== 'Polygon' && feature.geometry.type !== 'MultiPolygon') {
+            return `<i data-lucide="map" size="48"></i>`;
+        }
+
+        const coords = feature.geometry.type === 'MultiPolygon' 
+            ? feature.geometry.coordinates[0][0] 
+            : feature.geometry.coordinates[0];
+
+        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+        coords.forEach(p => {
+            minX = Math.min(minX, p[0]); minY = Math.min(minY, p[1]);
+            maxX = Math.max(maxX, p[0]); maxY = Math.max(maxY, p[1]);
+        });
+
+        const width = maxX - minX;
+        const height = maxY - minY;
+        const padding = Math.max(width, height) * 0.1;
+        
+        const points = coords.map(p => `${p[0]},${-p[1]}`).join(' ');
+        const viewBox = `${minX - padding} ${-maxY - padding} ${width + padding * 2} ${height + padding * 2}`;
+
+        return `
+            <svg viewBox="${viewBox}" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg">
+                <polygon points="${points}" fill="${color}" fill-opacity="0.7" stroke="${color}" stroke-width="${(width+height)/100}" />
+            </svg>
+        `;
+    }
+
+    function showDetails(feature, layer) {
+        const props = feature.properties;
+        const panel = document.getElementById('info-panel');
+        const title = document.getElementById('panel-title');
+        const imgContainer = document.getElementById('panel-image');
+        const table = document.getElementById('panel-data');
+
+        panel.style.display = 'flex';
+        title.innerText = props.Location || "Zone Details";
+
+        // Object Picture (SVG)
+        const color = getStyle(feature).fillColor;
+        imgContainer.innerHTML = generateShapeSVG(feature, color);
+
+        // Data Table with remapped names
+        let rows = "";
+        const exclude = ['OBJECTID', 'GlobalID', 'Shape__Area', 'Shape__Length'];
+        Object.entries(props).forEach(([k, v]) => {
+            if (!exclude.includes(k) && v !== null) {
+                const label = attributeMap[k] || k.replace(/_/g, ' ');
+                rows += `<tr><td class="dt-label">${label}</td><td class="dt-value">${v}</td></tr>`;
+            }
+        });
+        table.innerHTML = rows;
+
+        // Map Interaction: Center and Zoom
+        map.fitBounds(layer.getBounds(), { padding: [50, 50], duration: 0.5 });
+        
+        // Highlight layer
+        geoJsonLayer.eachLayer(l => geoJsonLayer.resetStyle(l));
+        layer.setStyle({ fillOpacity: 0.9, weight: 3, color: '#2563eb' });
+    }
+
+    window.closePanel = function() {
+        document.getElementById('info-panel').style.display = 'none';
+        geoJsonLayer.eachLayer(l => geoJsonLayer.resetStyle(l));
+    }
+
+    function buildLegend() {
+        const legend = document.getElementById('legend');
+        legend.innerHTML = '';
+        const sorted = Object.keys(locationLegendData).sort((a, b) => {
+            const idxA = dayOrder.indexOf(locationLegendData[a].day);
+            const idxB = dayOrder.indexOf(locationLegendData[b].day);
+            return (idxA === -1 ? 99 : idxA) - (idxB === -1 ? 99 : idxB) || a.localeCompare(b);
+        });
+
+        sorted.forEach(loc => {
+            const item = document.createElement('div');
+            item.className = 'legend-item';
+            item.innerHTML = `<div class="color-pill" style="background:${locationLegendData[loc].color}"></div><span>${loc}</span>`;
+            item.onclick = () => {
+                geoJsonLayer.eachLayer(l => {
+                    if (l.feature.properties.Location === loc) showDetails(l.feature, l);
+                });
+            };
+            legend.appendChild(item);
+        });
+    }
+
+    fetch(API_URL)
+        .then(res => res.json())
+        .then(data => {
+            geoJsonLayer = L.geoJSON(data, {
+                style: getStyle,
+                onEachFeature: (feature, layer) => {
+                    layer.on('click', () => showDetails(feature, layer));
+                }
+            }).addTo(map);
+
+            buildLegend();
+            if (data.features.length > 0) map.fitBounds(geoJsonLayer.getBounds(), { padding: [40, 40] });
+            document.getElementById('loader').style.display = 'none';
+            lucide.createIcons();
+        });
+
+    document.getElementById('search').addEventListener('input', (e) => {
+        const val = e.target.value.toLowerCase();
+        geoJsonLayer.eachLayer(l => {
+            const match = (l.feature.properties.Location || "").toLowerCase().includes(val);
+            l.setStyle({ fillOpacity: match ? 0.6 : 0.05, opacity: match ? 1 : 0.1 });
+        });
+    });
+</script>
+</body>
+</html>
